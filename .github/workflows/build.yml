@@ -1,0 +1,62 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack project.zip
+        run: |
+          mkdir src
+          unzip -q project.zip -d src
+          ls -R src | head -50
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Make signing key
+        run: |
+          KS="$RUNNER_TEMP/tpfix.jks"
+          keytool -genkeypair -keystore "$KS" -storepass tpfixpass -keypass tpfixpass \
+            -alias tpfix -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=TPFix"
+          echo "TPFIX_KEYSTORE=$KS" >> "$GITHUB_ENV"
+          echo "TPFIX_STORE_PASSWORD=tpfixpass" >> "$GITHUB_ENV"
+          echo "TPFIX_KEY_ALIAS=tpfix" >> "$GITHUB_ENV"
+          echo "TPFIX_KEY_PASSWORD=tpfixpass" >> "$GITHUB_ENV"
+
+      - name: Build APK
+        working-directory: src
+        run: |
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Check xposed_init is packaged
+        working-directory: src
+        run: unzip -l app/build/outputs/apk/release/app-release.apk | grep "assets/xposed_init"
+
+      - name: Prepare APK
+        run: |
+          mkdir -p release
+          cp src/app/build/outputs/apk/release/app-release.apk release/TruePhone-Rec-Fix.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TruePhone-Rec-Fix
+          path: release/TruePhone-Rec-Fix.apk
+          if-no-files-found: error
